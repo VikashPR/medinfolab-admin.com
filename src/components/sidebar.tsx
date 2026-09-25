@@ -10,8 +10,6 @@ import {
   Building2,
   Newspaper,
   Users,
-  Database,
-  ExternalLink,
   LogOut,
   ShieldCheck,
   Menu,
@@ -26,7 +24,6 @@ const navigationItems = [
   { name: "Facilities", href: "/facilities", icon: Building2 },
   { name: "News & Seminars", href: "/news", icon: Newspaper },
   { name: "Team Members", href: "/team", icon: Users },
-  { name: "Database Config", href: "/settings", icon: Database },
 ];
 
 export function Sidebar() {
@@ -93,19 +90,6 @@ export function Sidebar() {
 
       {/* Bottom Section */}
       <div className="space-y-4 pt-6 border-t border-slate-100">
-        <a
-          href="http://localhost:3000"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 border border-slate-200"
-        >
-          <span className="flex items-center gap-2">
-            <ExternalLink size={14} className="text-slate-500" />
-            Live Website
-          </span>
-          <span className="text-[10px] text-slate-400 font-mono">:3000</span>
-        </a>
-
         {/* User Card */}
         {user && (
           <div className="rounded-lg bg-white p-3 border border-slate-200 flex items-center justify-between">

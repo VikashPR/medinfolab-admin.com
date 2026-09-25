@@ -3,9 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AdminShell } from "@/components/admin-shell";
-import {
-  getCollectionCounts,
-} from "@/lib/firestore-service";
+import { collection, onSnapshot } from "firebase/firestore";
+import { db } from "@/lib/firebase";
 import { CollectionName } from "@/types";
 import {
   FlaskConical,
@@ -13,13 +12,8 @@ import {
   Building2,
   Newspaper,
   Users,
-  Database,
   ArrowRight,
-  CheckCircle2,
   AlertTriangle,
-  RefreshCw,
-  ExternalLink,
-  Shield,
   Layers,
 } from "lucide-react";
 
@@ -34,22 +28,34 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchStats = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const res = await getCollectionCounts();
-      setCounts(res);
-    } catch (err: unknown) {
-      console.error(err);
-      setError("Failed to load collection counts. Check your Firestore Security Rules.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    fetchStats();
+    const collections: CollectionName[] = [
+      "research",
+      "publications",
+      "facilities",
+      "news",
+      "team",
+    ];
+
+    setLoading(true);
+    let loadedCount = 0;
+    
+    const unsubscribers = collections.map((colName) => {
+      const colRef = collection(db, colName);
+      return onSnapshot(colRef, (snapshot) => {
+        setCounts((prev) => ({ ...prev, [colName]: snapshot.size }));
+        loadedCount++;
+        if (loadedCount >= collections.length) setLoading(false);
+      }, (err) => {
+        console.error(err);
+        setError("Failed to load live data.");
+        setLoading(false);
+      });
+    });
+
+    return () => {
+      unsubscribers.forEach((unsub) => unsub());
+    };
   }, []);
 
   const totalDocuments = Object.values(counts).reduce((a, b) => a + b, 0);
@@ -106,16 +112,6 @@ export default function DashboardPage() {
     <AdminShell
       title="System Overview"
       description="Manage and publish content directly to MedInfoLab (MINDH) via Firebase Firestore."
-      actions={
-        <button
-          onClick={fetchStats}
-          disabled={loading}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
-        >
-          <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-          Refresh Stats
-        </button>
-      }
     >
       {/* Alerts */}
 
@@ -206,40 +202,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Integration Info Bar */}
-      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-4 flex items-center gap-2">
-          <Database size={14} className="text-slate-400" />
-          Backend Connection Details
-        </h3>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
-          <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-            <span className="text-slate-500 block font-mono text-[10px] uppercase">Firebase Project ID</span>
-            <span className="text-slate-900 font-medium mt-0.5 block">medinfolabdotcom</span>
-          </div>
-          <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-            <span className="text-slate-500 block font-mono text-[10px] uppercase">Auth Domain</span>
-            <span className="text-slate-900 font-medium mt-0.5 block truncate">medinfolabdotcom.firebaseapp.com</span>
-          </div>
-          <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-            <span className="text-slate-500 block font-mono text-[10px] uppercase">Live Frontend</span>
-            <a
-              href="http://localhost:3000"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-blue-600 hover:underline font-medium mt-0.5 inline-flex items-center gap-1"
-            >
-              http://localhost:3000 <ExternalLink size={11} />
-            </a>
-          </div>
-          <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-            <span className="text-slate-500 block font-mono text-[10px] uppercase">Security Mode</span>
-            <span className="text-emerald-600 font-medium mt-0.5 inline-flex items-center gap-1">
-              <Shield size={12} /> Admin Auth Enforced
-            </span>
-          </div>
-        </div>
-      </div>
+
     </AdminShell>
   );
 }
