@@ -21,8 +21,7 @@ export default function ResearchAdminPage() {
   const [items, setItems] = useState<ResearchArea[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [filterStatus, setFilterStatus] = useState("all");
-
+  
   // Modal State
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<ResearchArea | null>(null);
@@ -37,7 +36,6 @@ export default function ResearchAdminPage() {
     title: "",
     summary: "",
     description: "",
-    status: "Active",
     order: 1,
   });
 
@@ -66,7 +64,6 @@ export default function ResearchAdminPage() {
       title: "",
       summary: "",
       description: "",
-      status: "Active",
       order: items.length + 1,
     });
     setModalOpen(true);
@@ -110,7 +107,6 @@ export default function ResearchAdminPage() {
         title: formData.title || "",
         summary: formData.summary || "",
         description: formData.description || "",
-        status: formData.status || "Active",
         order: Number(formData.order) || 1,
       };
 
@@ -146,10 +142,7 @@ export default function ResearchAdminPage() {
       item.title?.toLowerCase().includes(search.toLowerCase()) ||
       item.summary?.toLowerCase().includes(search.toLowerCase()) ||
       item.slug?.toLowerCase().includes(search.toLowerCase());
-    const matchesStatus =
-      filterStatus === "all" ||
-      item.status?.toLowerCase() === filterStatus.toLowerCase();
-    return matchesSearch && matchesStatus;
+        return matchesSearch;
   });
 
   return (
@@ -199,16 +192,7 @@ export default function ResearchAdminPage() {
         </div>
 
         <div className="flex items-center gap-3 w-full sm:w-auto">
-          <select
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-700 focus:border-slate-400 focus:ring-4 focus:ring-slate-100 focus:outline-none"
-          >
-            <option value="all">All Statuses</option>
-            <option value="active">Active</option>
-            <option value="completed">Completed</option>
-            <option value="upcoming">Upcoming</option>
-          </select>
+          
           <span className="text-xs text-slate-500 font-mono">
             {filteredItems.length} of {items.length} items
           </span>
@@ -253,7 +237,7 @@ export default function ResearchAdminPage() {
                       {item.title}
                     </h3>
                     <span className="rounded-full bg-emerald-100 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                      {item.status || "Active"}
+                      {"Active"}
                     </span>
                     <span className="text-[10px] font-mono text-slate-500">
                       #{item.slug}
@@ -410,20 +394,7 @@ export default function ResearchAdminPage() {
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">
-                  Status
-                </label>
-                <select
-                  value={formData.status || "Active"}
-                  onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                  className="w-full rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 focus:border-slate-400 focus:ring-4 focus:ring-slate-100 focus:outline-none"
-                >
-                  <option value="Active">Active</option>
-                  <option value="Completed">Completed</option>
-                  <option value="Upcoming">Upcoming</option>
-                </select>
-              </div>
+              
 
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
                 <button
@@ -449,3 +420,4 @@ export default function ResearchAdminPage() {
     </AdminShell>
   );
 }
+

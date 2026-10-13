@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { AdminShell } from "@/components/admin-shell";
 import { getCollectionItems, upsertItem, removeItem } from "@/lib/firestore-service";
+import { storage } from "@/lib/firebase";
+import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
 import { TeamMember } from "@/types";
 import {
   Plus,
@@ -98,6 +100,39 @@ export default function TeamAdminPage() {
     }
   };
 
+  
+  const [uploading, setUploading] = useState(false);
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploading(true);
+    try {
+      const storageRef = ref(storage, `team/${Date.now()}_${file.name}`);
+      const uploadTask = uploadBytesResumable(storageRef, file);
+
+      uploadTask.on(
+        "state_changed",
+        (snapshot: any) => {},
+        (error: any) => {
+          console.error(error);
+          setNotice({ type: "error", text: "Image upload failed." });
+          setUploading(false);
+        },
+        async () => {
+          const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
+          setFormData((prev) => ({ ...prev, avatarUrl: downloadURL }));
+          setUploading(false);
+          setNotice({ type: "success", text: "Image uploaded successfully!" });
+        }
+      );
+    } catch (err) {
+      console.error(err);
+      setUploading(false);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.name || !formData.role) {
@@ -107,7 +142,8 @@ export default function TeamAdminPage() {
 
     try {
       setSaving(true);
-      const payload: TeamMember = {
+            const payload: TeamMember = {
+        ...formData,
         id: formData.id || `team-${Date.now()}`,
         name: formData.name || "",
         role: formData.role || "",
@@ -363,6 +399,51 @@ export default function TeamAdminPage() {
                 </div>
               </div>
 
+              
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Category *</label>
+                  <select value={formData.category || 'Post Doc'} onChange={(e) => setFormData({...formData, category: e.target.value as any})} className="w-full rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-4 focus:ring-slate-100">
+                    {['Professor','Post Doc','PhD','M.tech','Interns','Project Staff','Alumni'].map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Track / SubType</label>
+                  <select value={formData.subType || 'Regular'} onChange={(e) => setFormData({...formData, subType: e.target.value})} className="w-full rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-4 focus:ring-slate-100">
+                    <option value="Regular">Regular</option>
+                    <option value="External">External</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Credentials (e.g. MD, PhD)</label>
+                  <input type="text" value={formData.credentials || ''} onChange={(e) => setFormData({...formData, credentials: e.target.value})} className="w-full rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-4 focus:ring-slate-100" />
+                </div>
+                
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Avatar 
+URL</label>
+                    <div className="flex gap-2 items-center">
+                      <input type="text" value={formData.avatarUrl || ''} onChange={(e) => setFormData({...formData, avatarUrl: e.target.value})} className="flex-1 rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-4 focus:ring-slate-100" placeholder="https://..." />
+                      <div className="relative">
+                        <input type="file" accept="image/*" onChange={handleImageUpload} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
+                        <button type="button" disabled={uploading} className="rounded-xl bg-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-300 disabled:opacity-50">
+                          {uploading ? 'Uploading...' : 'Upload'}
+                        </button>
+                      </div>
+                    </div>
+                    {formData.avatarUrl && <img src={formData.avatarUrl} alt="Preview" className="mt-2 h-10 w-10 rounded-full object-cover border border-slate-200" />}
+                  </div>
+
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Full Bio</label>
+                <textarea rows={4} value={formData.bio || ''} onChange={(e) => setFormData({...formData, bio: e.target.value})} className="w-full rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-4 focus:ring-slate-100" />
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">
                   Bio / Responsibilities Summary
@@ -374,6 +455,36 @@ export default function TeamAdminPage() {
                   onChange={(e) => setFormData({ ...formData, summary: e.target.value })}
                   className="w-full rounded-xl border border-slate-300 bg-slate-100 p-3 text-xs text-slate-900 placeholder-slate-500 focus:border-slate-400 focus:ring-4 focus:ring-slate-100 focus:outline-none"
                 />
+              </div>
+
+              
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Detailed Biography</label>
+                <textarea rows={5} value={formData.detailedBio || ''} onChange={(e) => setFormData({...formData, detailedBio: e.target.value})} className="w-full rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-4 focus:ring-slate-100" placeholder="Extensive background..." />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Research Focus (comma separated)</label>
+                  <input type="text" value={formData.focus?.join(', ') || ''} onChange={(e) => setFormData({...formData, focus: e.target.value.split(',').map(s => s.trim()).filter(Boolean)})} className="w-full rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-4 focus:ring-slate-100" placeholder="AI, Signals, etc." />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Skills (comma separated)</label>
+                  <input type="text" value={formData.skills?.join(', ') || ''} onChange={(e) => setFormData({...formData, skills: e.target.value.split(',').map(s => s.trim()).filter(Boolean)})} className="w-full rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-4 focus:ring-slate-100" placeholder="Python, PyTorch..." />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Email</label>
+                  <input type="email" value={formData.social?.email || ''} onChange={(e) => setFormData({...formData, social: { ...formData.social, email: e.target.value }})} className="w-full rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-4 focus:ring-slate-100" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">LinkedIn URL</label>
+                  <input type="text" value={formData.social?.linkedin || ''} onChange={(e) => setFormData({...formData, social: { ...formData.social, linkedin: e.target.value }})} className="w-full rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-4 focus:ring-slate-100" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Google Scholar URL</label>
+                  <input type="text" value={formData.social?.scholar || ''} onChange={(e) => setFormData({...formData, social: { ...formData.social, scholar: e.target.value }})} className="w-full rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-4 focus:ring-slate-100" />
+                </div>
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
@@ -400,3 +511,4 @@ export default function TeamAdminPage() {
     </AdminShell>
   );
 }
+

@@ -4,7 +4,6 @@ export interface ResearchArea {
   title: string;
   summary: string;
   description: string;
-  status: string;
   order?: number;
   updatedAt?: string;
 }
@@ -32,6 +31,7 @@ export interface Facility {
   availability: string;
   order?: number;
   updatedAt?: string;
+  imageUrl?: string;
 }
 
 export interface NewsItem {
@@ -44,16 +44,68 @@ export interface NewsItem {
   url: string;
   order?: number;
   updatedAt?: string;
+  imageUrl?: string;
 }
+
+
+export type TeamCategory =
+  | 'Professor'
+  | 'Post Doc'
+  | 'PhD'
+  | 'M.tech'
+  | 'Interns'
+  | 'Project Staff'
+  | 'Faculty'
+  | 'Researchers'
+  | 'PhD Scholars'
+  | 'Students'
+  | 'Alumni'
+  | 'Collaborators';
+
+export interface ProjectItem { title: string; link?: string; desc?: string; }
+export interface PublicationItem { title: string; link?: string; venue?: string; year?: string; }
+export interface AwardItem { title: string; link?: string; year?: string; }
 
 export interface TeamMember {
   id: string;
   name: string;
   role: string;
-  summary: string;
-  initials: string;
+  category?: TeamCategory;
+  subType?: 'Regular' | 'External' | string;
+  credentials?: string;
+  bio?: string;
+  detailedBio?: string;
+  labRoleDetail?: string;
+  focus?: string[];
+  skills?: string[];
+  contributions?: string[];
+  projects?: ProjectItem[];
+  publications?: PublicationItem[];
+  awards?: AwardItem[];
+  social?: { email?: string; linkedin?: string; scholar?: string; };
+  avatarUrl?: string;
+  email?: string;
+  scholarUrl?: string;
+  orcidUrl?: string;
+  researchGateUrl?: string;
+  websiteUrl?: string;
+  linkedinUrl?: string;
+  twitterUrl?: string;
+  instagramUrl?: string;
+  showEmail?: boolean;
+  showSocialLinks?: boolean;
+  showPublications?: boolean;
+  showProjects?: boolean;
+  isPublic?: boolean;
+  published?: boolean;
+  orderIndex?: number;
   order?: number;
   updatedAt?: string;
+  summary?: string;
+  initials?: string;
 }
 
+
 export type CollectionName = "research" | "publications" | "facilities" | "news" | "team";
+
+
