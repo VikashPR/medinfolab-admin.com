@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { AdminShell } from "@/components/admin-shell";
 import { getCollectionItems, upsertItem, removeItem } from "@/lib/firestore-service";
 import { ResearchArea } from "@/types";
+import { storage } from "@/lib/firebase";
+import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
 import {
   Plus,
   Search,
@@ -92,6 +94,39 @@ export default function ResearchAdminPage() {
     }
   };
 
+
+  const [uploading, setUploading] = useState(false);
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploading(true);
+    try {
+      const storageRef = ref(storage, `research/${Date.now()}_${file.name}`);
+      const uploadTask = uploadBytesResumable(storageRef, file);
+
+      uploadTask.on(
+        "state_changed",
+        (snapshot: any) => {},
+        (error: any) => {
+          console.error(error);
+          setNotice({ type: "error", text: "Image upload failed." });
+          setUploading(false);
+        },
+        async () => {
+          const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
+          setFormData((prev) => ({ ...prev, imageUrl: downloadURL }));
+          setUploading(false);
+          setNotice({ type: "success", text: "Image uploaded successfully!" });
+        }
+      );
+    } catch (err) {
+      console.error(err);
+      setUploading(false);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.title || !formData.slug || !formData.summary) {
@@ -108,6 +143,7 @@ export default function ResearchAdminPage() {
         summary: formData.summary || "",
         description: formData.description || "",
         order: Number(formData.order) || 1,
+        imageUrl: formData.imageUrl || "",
       };
 
       await upsertItem("research", payload);
@@ -395,6 +431,21 @@ export default function ResearchAdminPage() {
               </div>
 
               
+
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Research Image</label>
+                <div className="flex gap-2 items-center">
+                  <input type="text" value={formData.imageUrl || ""} onChange={(e) => setFormData({...formData, imageUrl: e.target.value})} className="flex-1 rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-4 focus:ring-slate-100" placeholder="https://..." />
+                  <div className="relative">
+                    <input type="file" accept="image/*" onChange={handleImageUpload} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
+                    <button type="button" disabled={uploading} className="rounded-xl bg-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-300 disabled:opacity-50">
+                      {uploading ? "Uploading..." : "Upload"}
+                    </button>
+                  </div>
+                </div>
+                {formData.imageUrl && <img src={formData.imageUrl} alt="Preview" className="mt-2 h-20 w-32 rounded-xl object-cover border border-slate-200" />}
+              </div>
 
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
                 <button

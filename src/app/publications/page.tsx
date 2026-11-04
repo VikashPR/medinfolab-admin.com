@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { AdminShell } from "@/components/admin-shell";
 import { getCollectionItems, upsertItem, removeItem } from "@/lib/firestore-service";
+import { batchSavePublicationsToFirestore } from "@/lib/openalex-sync";
 import { Publication } from "@/types";
 import {
   Plus,
@@ -15,6 +16,8 @@ import {
   AlertCircle,
   Loader2,
   ExternalLink,
+  RefreshCw,
+  Copy,
 } from "lucide-react";
 
 export default function PublicationsAdminPage() {
@@ -28,6 +31,7 @@ export default function PublicationsAdminPage() {
   const [saving, setSaving] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [syncing, setSyncing] = useState(false);
 
   // Form
   const [formData, setFormData] = useState<{
@@ -39,6 +43,7 @@ export default function PublicationsAdminPage() {
     year: number;
     type: string;
     abstract: string;
+    bibtex: string;
     url: string;
     order: number;
   }>({
@@ -50,6 +55,7 @@ export default function PublicationsAdminPage() {
     year: new Date().getFullYear(),
     type: "Journal article",
     abstract: "",
+    bibtex: "",
     url: "#",
     order: 1,
   });
@@ -70,6 +76,48 @@ export default function PublicationsAdminPage() {
   useEffect(() => {
     loadData();
   }, []);
+  const handleSyncOpenAlex = async () => {
+    try {
+      setSyncing(true);
+      setNotice({ type: "success", text: "Connecting to academic database to sync all publications..." });
+      
+      const res = await fetch("/api/sync-publications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `Server responded with status ${res.status}`);
+      }
+      
+      const result = await res.json();
+      if (!result.success || !Array.isArray(result.publications)) {
+        throw new Error(result.error || "Failed to retrieve publications from OpenAlex.");
+      }
+
+      setNotice({
+        type: "success",
+        text: `Retrieved all ${result.publications.length} works from OpenAlex. Writing into Firestore...`,
+      });
+
+      // Save directly to Firestore using active authenticated admin session
+      const savedCount = await batchSavePublicationsToFirestore(result.publications);
+
+      setNotice({
+        type: "success",
+        text: `Successfully synchronized all ${savedCount} publications into Firestore!`,
+      });
+      
+      await loadData();
+    } catch (err: any) {
+      console.error("OpenAlex Sync error:", err);
+      setNotice({ type: "error", text: err.message || "Error syncing with OpenAlex." });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
 
   const openCreateModal = () => {
     setEditingItem(null);
@@ -82,6 +130,7 @@ export default function PublicationsAdminPage() {
       year: new Date().getFullYear(),
       type: "Journal article",
       abstract: "",
+      bibtex: "",
       url: "#",
       order: items.length + 1,
     });
@@ -99,6 +148,7 @@ export default function PublicationsAdminPage() {
       year: item.year || new Date().getFullYear(),
       type: item.type || "Journal article",
       abstract: item.abstract || "",
+      bibtex: item.bibtex || "",
       url: item.url || "#",
       order: item.order || 1,
     });
@@ -145,6 +195,7 @@ export default function PublicationsAdminPage() {
         year: Number(formData.year) || new Date().getFullYear(),
         type: formData.type || "Journal article",
         abstract: formData.abstract || "",
+        bibtex: formData.bibtex || "",
         url: formData.url || "#",
         order: Number(formData.order) || 1,
       };
@@ -192,13 +243,25 @@ export default function PublicationsAdminPage() {
       title="Publications"
       description="Manage scientific articles, conference papers, and abstracts."
       actions={
-        <button
-          onClick={openCreateModal}
-          className="inline-flex items-center gap-2 rounded-xl bg-white hover:bg-slate-100 text-slate-900 px-4 py-2.5 text-xs font-bold shadow-lg shadow-sm transition-all cursor-pointer"
-        >
-          <Plus size={16} />
-          <span>New Publication</span>
-        </button>
+        <div className="flex items-center gap-2.5">
+          <button
+            onClick={handleSyncOpenAlex}
+            disabled={syncing}
+            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white px-3.5 py-2.5 text-xs font-bold shadow-sm transition-all cursor-pointer disabled:opacity-50"
+            title="Fetch and synchronize all publications"
+          >
+            <RefreshCw size={14} className={syncing ? "animate-spin" : ""} />
+            <span>{syncing ? "Syncing..." : "Sync All"}</span>
+          </button>
+
+          <button
+            onClick={openCreateModal}
+            className="inline-flex items-center gap-2 rounded-xl bg-white hover:bg-slate-100 text-slate-900 px-4 py-2.5 text-xs font-bold shadow-lg shadow-sm transition-all cursor-pointer"
+          >
+            <Plus size={16} />
+            <span>New Publication</span>
+          </button>
+        </div>
       }
     >
       {notice && (
@@ -242,6 +305,7 @@ export default function PublicationsAdminPage() {
             <option value="journal article">Journal article</option>
             <option value="conference paper">Conference paper</option>
             <option value="preprint">Preprint</option>
+            <option value="book chapter">Book chapter</option>
           </select>
           <span className="text-xs text-slate-500 font-mono">
             {filteredItems.length} papers
@@ -315,6 +379,18 @@ export default function PublicationsAdminPage() {
                     <ExternalLink size={15} />
                   </a>
                 )}
+                <button
+                  onClick={() => {
+                    const authorLastName = (item.authors?.[0] || 'ganapathy').split(' ').pop()?.toLowerCase() || 'ganapathy';
+                    const bib = item.bibtex || `@article{${authorLastName}${item.year},\n  title = {${item.title}},\n  author = {${(item.authors || []).join(' and ')}},\n  journal = {${item.venue}},\n  year = {${item.year}}\n}`;
+                    navigator.clipboard.writeText(bib);
+                    setNotice({ type: 'success', text: `Copied BibTeX citation for "${item.title.slice(0, 30)}..."` });
+                  }}
+                  className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                  title="Copy BibTeX Citation"
+                >
+                  <Copy size={15} />
+                </button>
                 <button
                   onClick={() => openEditModal(item)}
                   className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
@@ -485,6 +561,19 @@ export default function PublicationsAdminPage() {
                   value={formData.abstract}
                   onChange={(e) => setFormData({ ...formData, abstract: e.target.value })}
                   className="w-full rounded-xl border border-slate-300 bg-slate-100 p-3 text-xs text-slate-900 placeholder-slate-500 focus:border-slate-400 focus:ring-4 focus:ring-slate-100 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">
+                  BibTeX Citation
+                </label>
+                <textarea
+                  rows={4}
+                  placeholder="@article{...}"
+                  value={formData.bibtex}
+                  onChange={(e) => setFormData({ ...formData, bibtex: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 bg-slate-100 p-3 text-xs font-mono text-slate-900 placeholder-slate-500 focus:border-slate-400 focus:ring-4 focus:ring-slate-100 focus:outline-none"
                 />
               </div>
 

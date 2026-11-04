@@ -5,6 +5,7 @@ export interface ResearchArea {
   summary: string;
   description: string;
   order?: number;
+  imageUrl?: string;
   updatedAt?: string;
 }
 
@@ -18,7 +19,9 @@ export interface Publication {
   type: string;
   abstract: string;
   url: string;
+  bibtex?: string;
   order?: number;
+  imageUrl?: string;
   updatedAt?: string;
 }
 
@@ -30,8 +33,8 @@ export interface Facility {
   category: string;
   availability: string;
   order?: number;
-  updatedAt?: string;
   imageUrl?: string;
+  updatedAt?: string;
 }
 
 export interface NewsItem {
@@ -42,9 +45,10 @@ export interface NewsItem {
   date: string;
   category: string;
   url: string;
+  bibtex?: string;
   order?: number;
-  updatedAt?: string;
   imageUrl?: string;
+  updatedAt?: string;
 }
 
 
@@ -100,6 +104,7 @@ export interface TeamMember {
   published?: boolean;
   orderIndex?: number;
   order?: number;
+  imageUrl?: string;
   updatedAt?: string;
   summary?: string;
   initials?: string;

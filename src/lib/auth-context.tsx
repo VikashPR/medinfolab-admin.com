@@ -37,11 +37,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signIn = async (email: string, pass: string) => {
-    await signInWithEmailAndPassword(auth, email, pass);
+    const cred = await signInWithEmailAndPassword(auth, email, pass);
+    setUser(cred.user);
   };
 
   const signOut = async () => {
     await fbSignOut(auth);
+    setUser(null);
   };
 
   return (
@@ -52,4 +54,3 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 }
 
 export const useAuth = () => useContext(AuthContext);
-
