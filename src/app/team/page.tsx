@@ -6,6 +6,7 @@ import { getCollectionItems, upsertItem, removeItem } from "@/lib/firestore-serv
 import { storage } from "@/lib/firebase";
 import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
 import { TeamMember } from "@/types";
+import { AvatarEditorModal, type AvatarFocus } from "@/components/avatar-editor-modal";
 import {
   Plus,
   Search,
@@ -16,6 +17,7 @@ import {
   Check,
   AlertCircle,
   Loader2,
+  SlidersHorizontal,
 } from "lucide-react";
 
 export default function TeamAdminPage() {
@@ -43,7 +45,7 @@ export default function TeamAdminPage() {
     try {
       setLoading(true);
       const res = await getCollectionItems<TeamMember>("team");
-      setItems(res);
+      setItems(res.filter((m) => m.id !== "faculty-profile"));
     } catch (err: unknown) {
       console.error(err);
       setNotice({ type: "error", text: "Failed to load team members from Firestore." });
@@ -102,29 +104,66 @@ export default function TeamAdminPage() {
 
   
   const [uploading, setUploading] = useState(false);
+  const [editorState, setEditorState] = useState<{
+    src: string;
+    isNewFile: boolean;
+    fileName?: string;
+  } | null>(null);
 
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const getAvatarStyle = (focus?: AvatarFocus): React.CSSProperties | undefined =>
+    focus
+      ? {
+          objectPosition: `${focus.x}% ${focus.y}%`,
+          transform: `scale(${focus.zoom})`,
+          transformOrigin: `${focus.x}% ${focus.y}%`,
+        }
+      : undefined;
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setEditorState({
+          src: reader.result,
+          isNewFile: true,
+          fileName: file.name,
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
 
+  const handleUploadCroppedBlob = async (blob: Blob) => {
+    setEditorState(null);
     setUploading(true);
     try {
-      const storageRef = ref(storage, `team/${Date.now()}_${file.name}`);
-      const uploadTask = uploadBytesResumable(storageRef, file);
+      const baseName = (editorState?.fileName || "profile").replace(/\.[^.]+$/, "");
+      const safeName = baseName.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const storageRef = ref(storage, `team/${Date.now()}_${safeName}.jpg`);
+      const uploadTask = uploadBytesResumable(storageRef, blob, {
+        contentType: "image/jpeg",
+      });
 
       uploadTask.on(
         "state_changed",
-        (snapshot: any) => {},
-        (error: any) => {
+        () => {},
+        (error: unknown) => {
           console.error(error);
-          setNotice({ type: "error", text: "Image upload failed." });
+          setNotice({ type: "error", text: "Image upload failed. Check Firebase Storage permissions." });
           setUploading(false);
         },
         async () => {
           const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
-          setFormData((prev) => ({ ...prev, avatarUrl: downloadURL }));
+          setFormData((prev) => ({
+            ...prev,
+            avatarUrl: downloadURL,
+            avatarFocus: { x: 50, y: 50, zoom: 1 },
+          }));
           setUploading(false);
-          setNotice({ type: "success", text: "Image uploaded successfully!" });
+          setNotice({ type: "success", text: "Cropped profile image uploaded successfully!" });
         }
       );
     } catch (err) {
@@ -147,7 +186,7 @@ export default function TeamAdminPage() {
         id: formData.id || `team-${Date.now()}`,
         name: formData.name || "",
         role: formData.role || "",
-        summary: formData.summary || "",
+        summary: formData.bio || formData.summary || "",
         initials: (formData.initials || "TM").toUpperCase(),
         order: Number(formData.order) || 1,
       };
@@ -182,6 +221,7 @@ export default function TeamAdminPage() {
   const filteredItems = items.filter((item) =>
     item.name?.toLowerCase().includes(search.toLowerCase()) ||
     item.role?.toLowerCase().includes(search.toLowerCase()) ||
+    item.bio?.toLowerCase().includes(search.toLowerCase()) ||
     item.summary?.toLowerCase().includes(search.toLowerCase())
   );
 
@@ -264,8 +304,12 @@ export default function TeamAdminPage() {
             >
               <div>
                 <div className="flex items-center gap-3">
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700 font-bold text-sm tracking-wider shadow-sm border border-slate-200">
-                    {item.initials || "TM"}
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-100 text-slate-700 font-bold text-sm tracking-wider shadow-sm border border-slate-200">
+                    {item.avatarUrl ? (
+                      <img src={item.avatarUrl} alt={item.name} className="h-full w-full object-cover" style={getAvatarStyle(item.avatarFocus)} />
+                    ) : (
+                      item.initials || "TM"
+                    )}
                   </div>
                   <div>
                     <h3 className="text-base font-bold text-slate-900 group-hover:text-slate-900 transition-colors">
@@ -277,8 +321,8 @@ export default function TeamAdminPage() {
                   </div>
                 </div>
 
-                <p className="mt-4 text-xs text-slate-500 leading-relaxed">
-                  {item.summary}
+                <p className="mt-4 text-xs text-slate-500 leading-relaxed line-clamp-3">
+                  {item.bio || item.summary}
                 </p>
               </div>
 
@@ -331,7 +375,7 @@ export default function TeamAdminPage() {
       {/* Modal */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-100 backdrop-blur-sm p-4 overflow-y-auto">
-          <div className="relative w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 md:p-8 shadow-2xl">
+          <div className="relative w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 md:p-8 shadow-2xl">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200">
               <h2 className="text-lg font-bold text-slate-900">
                 {editingItem ? "Edit Team Member" : "New Team Member"}
@@ -423,19 +467,47 @@ export default function TeamAdminPage() {
                 </div>
                 
                   <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Avatar 
-URL</label>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Profile Photo</label>
                     <div className="flex gap-2 items-center">
                       <input type="text" value={formData.avatarUrl || ''} onChange={(e) => setFormData({...formData, avatarUrl: e.target.value})} className="flex-1 rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-4 focus:ring-slate-100" placeholder="https://..." />
-                      <div className="relative">
+                      <div className="relative shrink-0">
                         <input type="file" accept="image/*" onChange={handleImageUpload} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
                         <button type="button" disabled={uploading} className="rounded-xl bg-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-300 disabled:opacity-50">
                           {uploading ? 'Uploading...' : 'Upload'}
                         </button>
                       </div>
                     </div>
-                    {formData.avatarUrl && <img src={formData.avatarUrl} alt="Preview" className="mt-2 h-10 w-10 rounded-full object-cover border border-slate-200" />}
+                    {formData.avatarUrl && (
+                      <div className="mt-2.5 flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                        <div className="h-12 w-12 shrink-0 overflow-hidden rounded-full border border-slate-300 bg-white shadow-xs">
+                          <img
+                            src={formData.avatarUrl}
+                            alt="Profile preview"
+                            className="h-full w-full object-cover"
+                            style={getAvatarStyle(formData.avatarFocus)}
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[11px] font-semibold text-slate-700">Profile Preview</p>
+                          <p className="text-[10px] text-slate-500">Shown as circle on Home &amp; card on Team tab</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditorState({
+                              src: formData.avatarUrl || "",
+                              isNewFile: false,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+                        >
+                          <SlidersHorizontal size={12} />
+                          <span>Edit View</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
+
 
               </div>
 
@@ -444,24 +516,6 @@ URL</label>
                 <textarea rows={4} value={formData.bio || ''} onChange={(e) => setFormData({...formData, bio: e.target.value})} className="w-full rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-4 focus:ring-slate-100" />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">
-                  Bio / Responsibilities Summary
-                </label>
-                <textarea
-                  rows={3}
-                  placeholder="Summary of research focus and laboratory responsibilities..."
-                  value={formData.summary || ""}
-                  onChange={(e) => setFormData({ ...formData, summary: e.target.value })}
-                  className="w-full rounded-xl border border-slate-300 bg-slate-100 p-3 text-xs text-slate-900 placeholder-slate-500 focus:border-slate-400 focus:ring-4 focus:ring-slate-100 focus:outline-none"
-                />
-              </div>
-
-              
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Detailed Biography</label>
-                <textarea rows={5} value={formData.detailedBio || ''} onChange={(e) => setFormData({...formData, detailedBio: e.target.value})} className="w-full rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-4 focus:ring-slate-100" placeholder="Extensive background..." />
-              </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Research Focus (comma separated)</label>
@@ -507,6 +561,25 @@ URL</label>
             </form>
           </div>
         </div>
+      )}
+      {editorState && (
+        <AvatarEditorModal
+          imageSrc={editorState.src}
+          isNewFile={editorState.isNewFile}
+          memberName={formData.name || "Team Member"}
+          memberRole={formData.role || "Lab Member"}
+          initialFocus={formData.avatarFocus}
+          onCancel={() => setEditorState(null)}
+          onSaveCroppedFile={handleUploadCroppedBlob}
+          onSaveFocus={(focus) => {
+            setFormData((prev) => ({ ...prev, avatarFocus: focus }));
+            setEditorState(null);
+            setNotice({
+              type: "success",
+              text: "Profile image framing updated. Click Save Changes to apply.",
+            });
+          }}
+        />
       )}
     </AdminShell>
   );

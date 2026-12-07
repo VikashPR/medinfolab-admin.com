@@ -31,7 +31,7 @@ export interface Facility {
   name: string;
   summary: string;
   category: string;
-  availability: string;
+  availability?: string;
   order?: number;
   imageUrl?: string;
   updatedAt?: string;
@@ -88,6 +88,7 @@ export interface TeamMember {
   awards?: AwardItem[];
   social?: { email?: string; linkedin?: string; scholar?: string; };
   avatarUrl?: string;
+  avatarFocus?: { x: number; y: number; zoom: number };
   email?: string;
   scholarUrl?: string;
   orcidUrl?: string;

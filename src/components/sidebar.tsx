@@ -10,6 +10,7 @@ import {
   Building2,
   Newspaper,
   Users,
+  GraduationCap,
   LogOut,
   ShieldCheck,
   Menu,
@@ -19,6 +20,7 @@ import { useState } from "react";
 
 const navigationItems = [
   { name: "Overview", href: "/", icon: LayoutDashboard },
+  { name: "Faculty Profile", href: "/faculty", icon: GraduationCap },
   { name: "Research Areas", href: "/research", icon: FlaskConical },
   { name: "Publications", href: "/publications", icon: BookOpen },
   { name: "Facilities", href: "/facilities", icon: Building2 },

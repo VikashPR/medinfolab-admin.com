@@ -18,7 +18,11 @@ import {
   Loader2,
   Calendar,
   ExternalLink,
+  RefreshCw,
+  Link2,
 } from "lucide-react";
+
+const LINKEDIN_FEED_STORAGE_KEY = "medinfolab_linkedin_feed_url";
 
 export default function NewsAdminPage() {
   const [items, setItems] = useState<NewsItem[]>([]);
@@ -29,6 +33,10 @@ export default function NewsAdminPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<NewsItem | null>(null);
   const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [feedUrl, setFeedUrl] = useState("");
+  const [hasEnvFeedUrl, setHasEnvFeedUrl] = useState(false);
+  const [showSyncConfig, setShowSyncConfig] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
@@ -59,7 +67,87 @@ export default function NewsAdminPage() {
 
   useEffect(() => {
     loadData();
+    try {
+      const saved = window.localStorage.getItem(LINKEDIN_FEED_STORAGE_KEY);
+      if (saved) setFeedUrl(saved);
+    } catch {
+      // Ignore storage access errors
+    }
+    fetch("/api/sync-linkedin-news")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { hasEnvFeedUrl?: boolean } | null) => {
+        if (data?.hasEnvFeedUrl) setHasEnvFeedUrl(true);
+      })
+      .catch(() => {});
   }, []);
+
+  const handleSyncLinkedIn = async (overrideUrl?: string) => {
+    const activeUrl = (overrideUrl ?? feedUrl).trim();
+    if (!activeUrl && !hasEnvFeedUrl) {
+      setShowSyncConfig(true);
+      setNotice({
+        type: "error",
+        text: "Paste your RSS.app JSON or RSS feed URL for the lab LinkedIn page below, then click Save & Sync.",
+      });
+      return;
+    }
+
+    try {
+      setSyncing(true);
+      setNotice(null);
+
+      if (activeUrl) {
+        try {
+          window.localStorage.setItem(LINKEDIN_FEED_STORAGE_KEY, activeUrl);
+        } catch {
+          // Ignore storage access errors
+        }
+      }
+
+      const res = await fetch("/api/sync-linkedin-news", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ feedUrl: activeUrl || undefined }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        count?: number;
+        items?: NewsItem[];
+        error?: string;
+      };
+
+      if (!res.ok) {
+        setNotice({
+          type: "error",
+          text: data.error || `Failed to fetch LinkedIn feed (HTTP ${res.status}).`,
+        });
+        return;
+      }
+
+      const fetchedItems = data.items || [];
+      if (fetchedItems.length === 0) {
+        setNotice({
+          type: "error",
+          text: "Feed loaded, but 0 posts were found. Check that your RSS.app feed has posts.",
+        });
+        return;
+      }
+
+      await Promise.all(fetchedItems.map((item) => upsertItem("news", item)));
+      setShowSyncConfig(false);
+      await loadData();
+      setNotice({
+        type: "success",
+        text: `Synced ${fetchedItems.length} LinkedIn post${fetchedItems.length === 1 ? "" : "s"} into Firestore.`,
+      });
+    } catch (err: unknown) {
+      console.error(err);
+      const message = err instanceof Error ? err.message : "Failed to sync LinkedIn posts.";
+      setNotice({ type: "error", text: message });
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const openCreateModal = () => {
     setEditingItem(null);
@@ -195,15 +283,82 @@ export default function NewsAdminPage() {
       title="News & Seminars"
       description="Manage updates, scientific announcements, and seminar listings."
       actions={
-        <button
-          onClick={openCreateModal}
-          className="inline-flex items-center gap-2 rounded-xl bg-white hover:bg-slate-100 text-slate-900 px-4 py-2.5 text-xs font-bold shadow-lg shadow-sm transition-all cursor-pointer"
-        >
-          <Plus size={16} />
-          <span>New Announcement</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowSyncConfig((prev) => !prev)}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-3.5 py-2.5 text-xs font-semibold shadow-sm transition-all cursor-pointer"
+            title="Configure LinkedIn RSS/JSON Feed URL"
+          >
+            <Link2 size={15} />
+            <span>Feed URL</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSyncLinkedIn()}
+            disabled={syncing}
+            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white px-4 py-2.5 text-xs font-bold shadow-sm transition-all cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw size={15} className={syncing ? "animate-spin" : ""} />
+            <span>{syncing ? "Syncing..." : "Sync LinkedIn"}</span>
+          </button>
+          <button
+            onClick={openCreateModal}
+            className="inline-flex items-center gap-2 rounded-xl bg-white hover:bg-slate-100 text-slate-900 px-4 py-2.5 text-xs font-bold shadow-lg shadow-sm transition-all cursor-pointer"
+          >
+            <Plus size={16} />
+            <span>New Announcement</span>
+          </button>
+        </div>
       }
     >
+      {showSyncConfig && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                LinkedIn Feed Sync (RSS.app / RSS / JSON Feed)
+              </h3>
+              <p className="mt-1 text-xs text-slate-600">
+                Create a free feed from{" "}
+                <span className="font-mono text-slate-800">
+                  https://www.linkedin.com/company/medical-informatics-and-digital-health-lab
+                </span>{" "}
+                on RSS.app (no LinkedIn Company Admin access required) and paste the JSON or XML feed URL below.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowSyncConfig(false)}
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X size={15} />
+            </button>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="url"
+              value={feedUrl}
+              onChange={(e) => setFeedUrl(e.target.value)}
+              placeholder={
+                hasEnvFeedUrl
+                  ? "Using LINKEDIN_FEED_URL from server env (or paste override https://rss.app/feeds/...)"
+                  : "https://rss.app/feeds/v1.1/your-feed-id.json"
+              }
+              className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => handleSyncLinkedIn(feedUrl)}
+              disabled={syncing}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
+            >
+              {syncing ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+              <span>{syncing ? "Syncing..." : "Save & Sync Now"}</span>
+            </button>
+          </div>
+        </div>
+      )}
       {notice && (
         <div
           className={`flex items-center justify-between rounded-xl p-4 text-xs font-medium border ${
@@ -242,6 +397,7 @@ export default function NewsAdminPage() {
             className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-700 focus:border-slate-400 focus:ring-4 focus:ring-slate-100 focus:outline-none"
           >
             <option value="all">All Categories</option>
+            <option value="linkedin">LinkedIn</option>
             <option value="laboratory news">Laboratory news</option>
             <option value="seminar">Seminar</option>
             <option value="grant">Grant / Award</option>
@@ -280,25 +436,35 @@ export default function NewsAdminPage() {
               key={item.id}
               className="group relative flex flex-col md:flex-row md:items-center justify-between rounded-2xl border border-slate-200 bg-white p-5 transition-all hover:border-slate-300 hover:bg-white"
             >
-              <div className="space-y-1.5 max-w-3xl">
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <span className="rounded-md bg-purple-950/80 border border-purple-800/60 px-2 py-0.5 text-[10px] font-semibold text-purple-300">
-                    {item.category || "News"}
-                  </span>
-                  <span className="flex items-center gap-1 text-[11px] text-slate-500 font-medium">
-                    <Calendar size={12} className="text-slate-500" />
-                    {item.date}
-                  </span>
-                  <span className="text-[10px] font-mono text-slate-500">
-                    #{item.slug}
-                  </span>
+              <div className="flex items-start gap-4 max-w-3xl">
+                {item.imageUrl && (
+                  <img
+                    src={item.imageUrl}
+                    alt={item.title}
+                    referrerPolicy="no-referrer"
+                    className="hidden sm:block h-16 w-24 shrink-0 rounded-xl object-cover border border-slate-200 bg-slate-100"
+                  />
+                )}
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <span className="rounded-md bg-purple-950/80 border border-purple-800/60 px-2 py-0.5 text-[10px] font-semibold text-purple-300">
+                      {item.category || "News"}
+                    </span>
+                    <span className="flex items-center gap-1 text-[11px] text-slate-500 font-medium">
+                      <Calendar size={12} className="text-slate-500" />
+                      {item.date}
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-500">
+                      #{item.slug}
+                    </span>
+                  </div>
+                  <h3 className="text-base font-bold text-slate-900 group-hover:text-slate-900 transition-colors">
+                    {item.title}
+                  </h3>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    {item.summary}
+                  </p>
                 </div>
-                <h3 className="text-base font-bold text-slate-900 group-hover:text-slate-900 transition-colors">
-                  {item.title}
-                </h3>
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  {item.summary}
-                </p>
               </div>
 
               <div className="mt-4 md:mt-0 flex items-center gap-2 shrink-0 self-end md:self-center">
@@ -460,7 +626,7 @@ export default function NewsAdminPage() {
                     </button>
                   </div>
                 </div>
-                {formData.imageUrl && <img src={formData.imageUrl} alt="Preview" className="mt-2 h-20 rounded object-cover border border-slate-200" />}
+                {formData.imageUrl && <img src={formData.imageUrl} alt="Preview" referrerPolicy="no-referrer" className="mt-2 h-20 rounded object-cover border border-slate-200" />}
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
