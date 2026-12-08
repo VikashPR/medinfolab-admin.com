@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { AdminShell } from "@/components/admin-shell";
 import { getCollectionItems, upsertItem, removeItem } from "@/lib/firestore-service";
 import { ResearchArea } from "@/types";
-import { initialResearch } from "@/lib/seed-data";
 import { storage } from "@/lib/firebase";
 import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
 import {
@@ -18,7 +17,6 @@ import {
   AlertCircle,
   Loader2,
   ExternalLink,
-  RefreshCw,
 } from "lucide-react";
 
 export default function ResearchAdminPage() {
@@ -30,7 +28,6 @@ export default function ResearchAdminPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<ResearchArea | null>(null);
   const [saving, setSaving] = useState(false);
-  const [syncingHome, setSyncingHome] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
@@ -164,38 +161,6 @@ export default function ResearchAdminPage() {
     }
   };
 
-  const handleSyncHomeResearch = async () => {
-    try {
-      setSyncingHome(true);
-      const legacyIds = [
-        "research-clinical-information",
-        "research-physiological-signals",
-        "research-digital-systems",
-      ];
-      for (const area of initialResearch) {
-        await upsertItem("research", area);
-      }
-      for (const legacyId of legacyIds) {
-        if (items.some((i) => i.id === legacyId)) {
-          await removeItem("research", legacyId);
-        }
-      }
-      setNotice({
-        type: "success",
-        text: "Synced all 6 Home Research Areas and illustrations to Firebase!",
-      });
-      await loadData();
-    } catch (err: unknown) {
-      console.error(err);
-      setNotice({
-        type: "error",
-        text: "Failed to sync Home Research Areas to Firestore. Ensure you are signed in as admin.",
-      });
-    } finally {
-      setSyncingHome(false);
-    }
-  };
-
   const handleDelete = async (id: string) => {
     try {
       await removeItem("research", id);
@@ -221,23 +186,13 @@ export default function ResearchAdminPage() {
       title="Research Areas"
       description="Manage active research tracks displayed on the public research page."
       actions={
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            onClick={handleSyncHomeResearch}
-            disabled={syncingHome}
-            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white px-4 py-2.5 text-xs font-bold shadow-sm transition-all cursor-pointer disabled:opacity-60"
-          >
-            <RefreshCw size={15} className={syncingHome ? "animate-spin" : ""} />
-            <span>{syncingHome ? "Syncing..." : "Sync Home Research Areas"}</span>
-          </button>
-          <button
+        <button
           onClick={openCreateModal}
-          className="inline-flex items-center gap-2 rounded-xl bg-white hover:bg-slate-100 text-slate-900 px-4 py-2.5 text-xs font-bold shadow-lg shadow-sm transition-all cursor-pointer"
+          className="inline-flex items-center gap-2 rounded-xl bg-white hover:bg-slate-100 text-slate-900 px-4 py-2.5 text-xs font-bold shadow-sm transition-all cursor-pointer"
         >
           <Plus size={16} />
           <span>New Research Area</span>
-          </button>
-        </div>
+        </button>
       }
     >
       {/* Toast Notice */}

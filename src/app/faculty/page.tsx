@@ -20,7 +20,6 @@ import {
   Check,
   AlertCircle,
   X,
-  ExternalLink,
 } from "lucide-react";
 
 type EntrySectionKey =
@@ -304,26 +303,15 @@ export default function FacultyProfileAdminPage() {
       title="Faculty Profile (Home Page)"
       description="Edit the Principal Investigator bio, portrait, appointments, research interests, awards, and professional activities displayed on the Home page."
       actions={
-        <div className="flex items-center gap-2.5">
-          <a
-            href="http://localhost:3000/#about"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-3.5 py-2.5 text-xs font-semibold shadow-sm"
-          >
-            <ExternalLink size={14} />
-            <span>Preview on Home</span>
-          </a>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving || uploading || loading}
-            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white px-4 py-2.5 text-xs font-bold shadow-sm transition-all cursor-pointer disabled:opacity-60"
-          >
-            {saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
-            <span>{saving ? "Saving..." : "Save Faculty Profile"}</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={saving || uploading || loading}
+          className="inline-flex items-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white px-4 py-2.5 text-xs font-bold shadow-sm transition-all cursor-pointer disabled:opacity-60"
+        >
+          {saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
+          <span>{saving ? "Saving..." : "Save Faculty Profile"}</span>
+        </button>
       }
     >
       {notice && (
