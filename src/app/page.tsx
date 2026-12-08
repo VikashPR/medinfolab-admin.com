@@ -3,8 +3,14 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AdminShell } from "@/components/admin-shell";
+import { useAuth } from "@/lib/auth-context";
 import { collection, onSnapshot } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import {
+  shouldAutoSyncPublications,
+  syncPublicationsAndNews,
+  syncPublicationsFromOpenAlex,
+} from "@/lib/sync-all";
 import { CollectionName } from "@/types";
 import {
   FlaskConical,
@@ -15,9 +21,13 @@ import {
   ArrowRight,
   AlertTriangle,
   Layers,
+  RefreshCw,
+  Check,
+  X,
 } from "lucide-react";
 
 export default function DashboardPage() {
+  const { user } = useAuth();
   const [counts, setCounts] = useState<Record<CollectionName, number>>({
     research: 0,
     publications: 0,
@@ -27,6 +37,65 @@ export default function DashboardPage() {
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!user || !shouldAutoSyncPublications()) return;
+    let active = true;
+    syncPublicationsFromOpenAlex()
+      .then(({ count }) => {
+        if (active) {
+          setSyncNotice({
+            type: "success",
+            text: `Auto-synced ${count} publications from OpenAlex.`,
+          });
+        }
+      })
+      .catch((err) => {
+        console.warn("Background publication auto-sync skipped:", err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  const handleSyncAll = async () => {
+    try {
+      setSyncingAll(true);
+      setSyncNotice(null);
+      const { publicationsCount, newsCount, errors } = await syncPublicationsAndNews();
+      const parts: string[] = [];
+      if (publicationsCount !== null) {
+        parts.push(`${publicationsCount} publications`);
+      }
+      if (newsCount !== null) {
+        parts.push(`${newsCount} LinkedIn posts`);
+      }
+      if (errors.length === 0) {
+        setSyncNotice({
+          type: "success",
+          text: `Synced ${parts.join(" and ")} into Firestore.`,
+        });
+      } else {
+        const prefix = parts.length > 0 ? `Synced ${parts.join(" and ")}. ` : "";
+        setSyncNotice({
+          type: "error",
+          text: `${prefix}${errors.join(" | ")}`,
+        });
+      }
+    } catch (err: unknown) {
+      setSyncNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to sync publications and news.",
+      });
+    } finally {
+      setSyncingAll(false);
+    }
+  };
 
   useEffect(() => {
     const collections: CollectionName[] = [
@@ -112,8 +181,40 @@ export default function DashboardPage() {
     <AdminShell
       title="System Overview"
       description="Manage and publish content directly to MedInfoLab (MINDH) via Firebase Firestore."
+      actions={
+        <button
+          type="button"
+          onClick={handleSyncAll}
+          disabled={syncingAll}
+          className="inline-flex items-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white px-4 py-2.5 text-xs font-bold shadow-sm transition-all cursor-pointer disabled:opacity-60"
+        >
+          <RefreshCw size={15} className={syncingAll ? "animate-spin" : ""} />
+          <span>{syncingAll ? "Syncing..." : "Sync Publications & News"}</span>
+        </button>
+      }
     >
       {/* Alerts */}
+      {syncNotice && (
+        <div
+          className={`flex items-center justify-between rounded-xl p-4 text-xs font-medium border ${
+            syncNotice.type === "success"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : "bg-rose-50 border-rose-200 text-rose-800"
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            {syncNotice.type === "success" ? <Check size={16} /> : <AlertTriangle size={16} />}
+            <span>{syncNotice.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSyncNotice(null)}
+            className="hover:opacity-75"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 shadow-sm">

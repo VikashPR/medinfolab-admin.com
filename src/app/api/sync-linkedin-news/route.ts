@@ -40,6 +40,16 @@ interface JsonFeedPayload {
   data?: JsonFeedItem[];
 }
 
+interface SchemaSocialPosting {
+  "@type"?: string;
+  datePublished?: string;
+  mainEntityOfPage?: string;
+  url?: string;
+  text?: string;
+  headline?: string;
+  image?: string | { url?: string };
+}
+
 function isBlockedHostname(hostname: string): boolean {
   const lower = hostname.toLowerCase();
   if (
@@ -53,7 +63,6 @@ function isBlockedHostname(hostname: string): boolean {
     return true;
   }
 
-  // Block private IPv4 literals
   const ipv4Match = lower.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4Match) {
     const [, a, b] = ipv4Match.map(Number);
@@ -99,7 +108,7 @@ function decodeEntities(input: string): string {
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&#x27;/gi, "'")
+    .replace(/&#39;|&#x27;/g, "'")
     .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
     .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
 }
@@ -137,6 +146,12 @@ function normalizeDate(rawDate?: string): string {
   return parsed.toISOString().split("T")[0];
 }
 
+function extractLinkedInActivityId(url?: string): string {
+  if (!url) return "";
+  const match = url.match(/(?:urn:li:activity:|activity-)(\d{10,})/);
+  return match ? match[1] : "";
+}
+
 function buildStableNewsItem(input: {
   rawId?: string;
   url?: string;
@@ -159,7 +174,12 @@ function buildStableNewsItem(input: {
   const summary = truncateAtWord(summarySource, 420);
   const date = normalizeDate(input.date);
   const url = (input.url || "").trim() || DEFAULT_LINKEDIN_URL;
-  const stableKey = (input.rawId || "").trim() || url || `${title}-${date}`;
+  const activityId = extractLinkedInActivityId(url) || extractLinkedInActivityId(input.rawId);
+  const stableKey =
+    (activityId ? `urn:li:activity:${activityId}` : "") ||
+    (input.rawId || "").trim() ||
+    url ||
+    `${title}-${date}`;
   const hash = crypto.createHash("sha1").update(stableKey).digest("hex").slice(0, 12);
 
   const slugBase = title
@@ -279,14 +299,108 @@ function parseXmlFeed(xml: string): NewsItem[] {
   return parsed;
 }
 
-export async function GET() {
-  return NextResponse.json({
-    hasEnvFeedUrl: Boolean(process.env.LINKEDIN_FEED_URL?.trim()),
-  });
+function findFeedshareImageNearActivity(html: string, activityId: string): string {
+  if (!activityId) return "";
+  const cards = html.split(/<li[\s>]/i);
+  for (const card of cards) {
+    if (card.includes(`urn:li:activity:${activityId}`)) {
+      const imgMatch = card.match(
+        /https:\/\/media\.licdn\.com\/dms\/image\/[^"'\s<>]*feedshare[^"'\s<>]*/i
+      );
+      if (imgMatch) {
+        return decodeEntities(imgMatch[0]).trim();
+      }
+    }
+  }
+  return "";
+}
+
+async function fetchPostOgImage(postUrl: string): Promise<string> {
+  try {
+    const res = await fetchTextWithFallback(
+      postUrl,
+      "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      7000
+    );
+    if (res.status < 200 || res.status >= 300) return "";
+    const ogMatch =
+      res.text.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+      res.text.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
+    const candidate = ogMatch ? decodeEntities(ogMatch[1]).trim() : "";
+    return /feedshare/i.test(candidate) ? candidate : "";
+  } catch {
+    return "";
+  }
+}
+
+async function parseLinkedInCompanyHtml(html: string): Promise<NewsItem[]> {
+  const ldMatches = Array.from(
+    html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)
+  );
+
+  const postings: SchemaSocialPosting[] = [];
+  for (const m of ldMatches) {
+    try {
+      const json = JSON.parse(m[1].trim()) as {
+        "@type"?: string;
+        "@graph"?: SchemaSocialPosting[];
+      } & SchemaSocialPosting;
+
+      if (Array.isArray(json["@graph"])) {
+        for (const entry of json["@graph"]) {
+          if (entry["@type"] === "SocialMediaPosting") {
+            postings.push(entry);
+          }
+        }
+      } else if (json["@type"] === "SocialMediaPosting") {
+        postings.push(json);
+      }
+    } catch {
+      // Skip malformed JSON-LD block
+    }
+  }
+
+  const parsed: NewsItem[] = [];
+  for (const post of postings.slice(0, 15)) {
+    const postUrl = (post.url || post.mainEntityOfPage || "").trim() || DEFAULT_LINKEDIN_URL;
+    const activityId = extractLinkedInActivityId(postUrl);
+    const text = (post.text || "").trim();
+    const firstLine = text.split(/\r?\n/).find((l) => l.trim())?.trim() || post.headline || "";
+
+    let imageUrl =
+      typeof post.image === "string"
+        ? post.image
+        : post.image && typeof post.image === "object"
+          ? post.image.url || ""
+          : "";
+
+    if (!imageUrl && activityId) {
+      imageUrl = findFeedshareImageNearActivity(html, activityId);
+    }
+
+    if (!imageUrl && postUrl.includes("linkedin.com/posts/")) {
+      imageUrl = await fetchPostOgImage(postUrl);
+    }
+
+    const normalized = buildStableNewsItem({
+      rawId: activityId ? `urn:li:activity:${activityId}` : postUrl,
+      url: postUrl,
+      title: firstLine,
+      bodyText: text,
+      date: post.datePublished,
+      imageUrl,
+    });
+
+    if (normalized) parsed.push(normalized);
+  }
+
+  return parsed;
 }
 
 function fetchViaHttpsIpv4(
   targetUrl: string,
+  acceptHeader: string,
+  timeoutMs: number,
   redirectsLeft = 3
 ): Promise<{ status: number; contentType: string; text: string }> {
   return new Promise((resolve, reject) => {
@@ -294,10 +408,12 @@ function fetchViaHttpsIpv4(
       targetUrl,
       {
         family: 4,
-        timeout: 15000,
+        timeout: timeoutMs,
         headers: {
-          Accept: "application/feed+json, application/json, application/rss+xml, application/xml, text/xml",
-          "User-Agent": "MedInfoLab-Admin-Sync/1.0",
+          Accept: acceptHeader,
+          "Accept-Language": "en-US,en;q=0.9",
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
         },
       },
       (res) => {
@@ -307,7 +423,7 @@ function fetchViaHttpsIpv4(
           res.resume();
           try {
             const nextUrl = validateFeedUrl(new URL(location, targetUrl).toString()).toString();
-            resolve(fetchViaHttpsIpv4(nextUrl, redirectsLeft - 1));
+            resolve(fetchViaHttpsIpv4(nextUrl, acceptHeader, timeoutMs, redirectsLeft - 1));
           } catch (err) {
             reject(err);
           }
@@ -328,24 +444,28 @@ function fetchViaHttpsIpv4(
     );
 
     req.on("timeout", () => {
-      req.destroy(new Error("Upstream feed request timed out (15s)."));
+      req.destroy(new Error("Upstream feed request timed out."));
     });
     req.on("error", reject);
   });
 }
 
-async function fetchFeedPayload(
-  url: string
+async function fetchTextWithFallback(
+  url: string,
+  acceptHeader: string,
+  timeoutMs = 15000
 ): Promise<{ status: number; contentType: string; text: string }> {
   try {
     const upstream = await fetch(url, {
       method: "GET",
       headers: {
-        Accept: "application/feed+json, application/json, application/rss+xml, application/xml, text/xml",
-        "User-Agent": "MedInfoLab-Admin-Sync/1.0",
+        Accept: acceptHeader,
+        "Accept-Language": "en-US,en;q=0.9",
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
       },
       cache: "no-store",
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     return {
       status: upstream.status,
@@ -353,32 +473,47 @@ async function fetchFeedPayload(
       text: await upstream.text(),
     };
   } catch {
-    // Fallback to explicit IPv4 HTTPS socket when Node undici fetch hits IPv6/TLS reset
-    return await fetchViaHttpsIpv4(url);
+    return await fetchViaHttpsIpv4(url, acceptHeader, timeoutMs);
   }
+}
+
+export async function GET() {
+  return NextResponse.json({
+    hasEnvFeedUrl: Boolean(process.env.LINKEDIN_FEED_URL?.trim()),
+    defaultLinkedInUrl: DEFAULT_LINKEDIN_URL,
+  });
 }
 
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json().catch(() => ({}))) as { feedUrl?: string };
-    const rawFeedUrl = body.feedUrl?.trim() || process.env.LINKEDIN_FEED_URL?.trim() || "";
+    const rawFeedUrl =
+      body.feedUrl?.trim() || process.env.LINKEDIN_FEED_URL?.trim() || DEFAULT_LINKEDIN_URL;
 
-    if (!rawFeedUrl) {
+    const parsedUrl = validateFeedUrl(rawFeedUrl);
+    const isLinkedInDirect =
+      parsedUrl.hostname === "linkedin.com" || parsedUrl.hostname.endsWith(".linkedin.com");
+
+    const acceptHeader = isLinkedInDirect
+      ? "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+      : "application/feed+json, application/json, application/rss+xml, application/xml, text/xml";
+
+    const upstream = await fetchTextWithFallback(parsedUrl.toString(), acceptHeader, 15000);
+
+    if (upstream.status === 999 || upstream.status === 429) {
       return NextResponse.json(
         {
-          error:
-            "No LinkedIn feed URL configured. Paste an RSS.app JSON or RSS feed URL first (or set LINKEDIN_FEED_URL in .env.local).",
+          error: `LinkedIn temporarily rate-limited direct fetching (HTTP ${upstream.status}). Wait a minute and try again, or paste an RSS/JSON feed URL in Feed URL.`,
         },
-        { status: 400 }
+        { status: 502 }
       );
     }
 
-    const parsedUrl = validateFeedUrl(rawFeedUrl);
-    const upstream = await fetchFeedPayload(parsedUrl.toString());
-
     if (upstream.status < 200 || upstream.status >= 300) {
       return NextResponse.json(
-        { error: `Upstream feed returned HTTP ${upstream.status}. Check that your feed URL is active and public.` },
+        {
+          error: `Upstream returned HTTP ${upstream.status}. Check that your feed or LinkedIn URL is public and active.`,
+        },
         { status: 502 }
       );
     }
@@ -387,19 +522,29 @@ export async function POST(request: NextRequest) {
     const trimmed = upstream.text.trim();
 
     let items: NewsItem[] = [];
-    if (contentType.includes("json") || trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    if (isLinkedInDirect) {
+      items = await parseLinkedInCompanyHtml(trimmed);
+      if (items.length === 0 && (trimmed.includes("/uas/login") || trimmed.includes("authwall"))) {
+        return NextResponse.json(
+          {
+            error:
+              "LinkedIn returned an authentication wall for this request. Wait a moment and retry, or paste a public RSS/JSON feed URL in Feed URL.",
+          },
+          { status: 502 }
+        );
+      }
+    } else if (contentType.includes("json") || trimmed.startsWith("{") || trimmed.startsWith("[")) {
       const json = JSON.parse(trimmed) as JsonFeedPayload | JsonFeedItem[];
       items = Array.isArray(json) ? parseJsonFeed({ items: json }) : parseJsonFeed(json);
     } else if (trimmed.startsWith("<")) {
       items = parseXmlFeed(trimmed);
     } else {
       return NextResponse.json(
-        { error: "Feed response was neither JSON Feed nor RSS/Atom XML." },
+        { error: "Feed response was neither LinkedIn HTML, JSON Feed, nor RSS/Atom XML." },
         { status: 422 }
       );
     }
 
-    // Sort newest first and assign display order starting from 1
     items.sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
     const ordered = items.slice(0, 25).map((item, index) => ({
       ...item,
@@ -408,6 +553,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       count: ordered.length,
+      source: isLinkedInDirect ? "linkedin-direct" : "feed",
       items: ordered,
     });
   } catch (err: unknown) {

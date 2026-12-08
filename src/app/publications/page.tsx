@@ -2,8 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { AdminShell } from "@/components/admin-shell";
+import { useAuth } from "@/lib/auth-context";
 import { getCollectionItems, upsertItem, removeItem } from "@/lib/firestore-service";
-import { batchSavePublicationsToFirestore } from "@/lib/openalex-sync";
+import {
+  shouldAutoSyncPublications,
+  syncPublicationsFromOpenAlex,
+} from "@/lib/sync-all";
 import { Publication } from "@/types";
 import {
   Plus,
@@ -21,6 +25,7 @@ import {
 } from "lucide-react";
 
 export default function PublicationsAdminPage() {
+  const { user } = useAuth();
   const [items, setItems] = useState<Publication[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -76,39 +81,38 @@ export default function PublicationsAdminPage() {
   useEffect(() => {
     loadData();
   }, []);
+
+  useEffect(() => {
+    if (!user || !shouldAutoSyncPublications()) return;
+    let active = true;
+    syncPublicationsFromOpenAlex()
+      .then(async ({ count }) => {
+        if (!active) return;
+        await loadData();
+        if (active) {
+          setNotice({
+            type: "success",
+            text: `Auto-synced ${count} publications from OpenAlex into Firestore.`,
+          });
+        }
+      })
+      .catch((err) => {
+        console.warn("Publication auto-sync skipped:", err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
   const handleSyncOpenAlex = async () => {
     try {
       setSyncing(true);
-      setNotice({ type: "success", text: "Connecting to academic database to sync all publications..." });
-      
-      const res = await fetch("/api/sync-publications", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-      });
-      
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || `Server responded with status ${res.status}`);
-      }
-      
-      const result = await res.json();
-      if (!result.success || !Array.isArray(result.publications)) {
-        throw new Error(result.error || "Failed to retrieve publications from OpenAlex.");
-      }
-
+      setNotice({ type: "success", text: "Connecting to OpenAlex to sync all publications..." });
+      const { count } = await syncPublicationsFromOpenAlex();
       setNotice({
         type: "success",
-        text: `Retrieved all ${result.publications.length} works from OpenAlex. Writing into Firestore...`,
+        text: `Successfully synchronized all ${count} publications into Firestore!`,
       });
-
-      // Save directly to Firestore using active authenticated admin session
-      const savedCount = await batchSavePublicationsToFirestore(result.publications);
-
-      setNotice({
-        type: "success",
-        text: `Successfully synchronized all ${savedCount} publications into Firestore!`,
-      });
-      
       await loadData();
     } catch (err: any) {
       console.error("OpenAlex Sync error:", err);

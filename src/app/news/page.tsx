@@ -3,6 +3,11 @@
 import { useEffect, useState } from "react";
 import { AdminShell } from "@/components/admin-shell";
 import { getCollectionItems, upsertItem, removeItem } from "@/lib/firestore-service";
+import {
+  DEFAULT_LINKEDIN_COMPANY_URL,
+  LINKEDIN_FEED_STORAGE_KEY,
+  syncLinkedInNews,
+} from "@/lib/sync-all";
 import { storage } from "@/lib/firebase";
 import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
 import { NewsItem } from "@/types";
@@ -22,8 +27,6 @@ import {
   Link2,
 } from "lucide-react";
 
-const LINKEDIN_FEED_STORAGE_KEY = "medinfolab_linkedin_feed_url";
-
 export default function NewsAdminPage() {
   const [items, setItems] = useState<NewsItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -34,7 +37,7 @@ export default function NewsAdminPage() {
   const [editingItem, setEditingItem] = useState<NewsItem | null>(null);
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [feedUrl, setFeedUrl] = useState("");
+  const [feedUrl, setFeedUrl] = useState(DEFAULT_LINKEDIN_COMPANY_URL);
   const [hasEnvFeedUrl, setHasEnvFeedUrl] = useState(false);
   const [showSyncConfig, setShowSyncConfig] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
@@ -69,7 +72,11 @@ export default function NewsAdminPage() {
     loadData();
     try {
       const saved = window.localStorage.getItem(LINKEDIN_FEED_STORAGE_KEY);
-      if (saved) setFeedUrl(saved);
+      if (saved && !saved.includes("rss.app")) {
+        setFeedUrl(saved);
+      } else {
+        setFeedUrl(DEFAULT_LINKEDIN_COMPANY_URL);
+      }
     } catch {
       // Ignore storage access errors
     }
@@ -83,62 +90,27 @@ export default function NewsAdminPage() {
 
   const handleSyncLinkedIn = async (overrideUrl?: string) => {
     const activeUrl = (overrideUrl ?? feedUrl).trim();
-    if (!activeUrl && !hasEnvFeedUrl) {
-      setShowSyncConfig(true);
-      setNotice({
-        type: "error",
-        text: "Paste your RSS.app JSON or RSS feed URL for the lab LinkedIn page below, then click Save & Sync.",
-      });
-      return;
-    }
 
     try {
       setSyncing(true);
       setNotice(null);
 
-      if (activeUrl) {
-        try {
-          window.localStorage.setItem(LINKEDIN_FEED_STORAGE_KEY, activeUrl);
-        } catch {
-          // Ignore storage access errors
-        }
-      }
-
-      const res = await fetch("/api/sync-linkedin-news", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ feedUrl: activeUrl || undefined }),
-      });
-
-      const data = (await res.json().catch(() => ({}))) as {
-        count?: number;
-        items?: NewsItem[];
-        error?: string;
-      };
-
-      if (!res.ok) {
+      const { count, source } = await syncLinkedInNews(activeUrl, items);
+      if (count === 0) {
         setNotice({
           type: "error",
-          text: data.error || `Failed to fetch LinkedIn feed (HTTP ${res.status}).`,
+          text: "No LinkedIn posts were found. Check your Feed URL or try again shortly.",
         });
         return;
       }
 
-      const fetchedItems = data.items || [];
-      if (fetchedItems.length === 0) {
-        setNotice({
-          type: "error",
-          text: "Feed loaded, but 0 posts were found. Check that your RSS.app feed has posts.",
-        });
-        return;
-      }
-
-      await Promise.all(fetchedItems.map((item) => upsertItem("news", item)));
       setShowSyncConfig(false);
       await loadData();
       setNotice({
         type: "success",
-        text: `Synced ${fetchedItems.length} LinkedIn post${fetchedItems.length === 1 ? "" : "s"} into Firestore.`,
+        text: `Synced ${count} LinkedIn post${count === 1 ? "" : "s"} into Firestore (${
+          source === "linkedin-direct" ? "Direct LinkedIn Sync — Free" : "Custom Feed"
+        }).`,
       });
     } catch (err: unknown) {
       console.error(err);
@@ -317,14 +289,10 @@ export default function NewsAdminPage() {
           <div className="flex items-start justify-between gap-4">
             <div>
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                LinkedIn Feed Sync (RSS.app / RSS / JSON Feed)
+                LinkedIn Sync URL
               </h3>
               <p className="mt-1 text-xs text-slate-600">
-                Create a free feed from{" "}
-                <span className="font-mono text-slate-800">
-                  https://www.linkedin.com/company/medical-informatics-and-digital-health-lab
-                </span>{" "}
-                on RSS.app (no LinkedIn Company Admin access required) and paste the JSON or XML feed URL below.
+                Paste your LinkedIn company page URL below (or an optional RSS/JSON feed URL) and click Save &amp; Sync Now.
               </p>
             </div>
             <button
@@ -342,8 +310,8 @@ export default function NewsAdminPage() {
               onChange={(e) => setFeedUrl(e.target.value)}
               placeholder={
                 hasEnvFeedUrl
-                  ? "Using LINKEDIN_FEED_URL from server env (or paste override https://rss.app/feeds/...)"
-                  : "https://rss.app/feeds/v1.1/your-feed-id.json"
+                  ? "Using LINKEDIN_FEED_URL from env (or paste LinkedIn URL)"
+                  : DEFAULT_LINKEDIN_COMPANY_URL
               }
               className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none"
             />
