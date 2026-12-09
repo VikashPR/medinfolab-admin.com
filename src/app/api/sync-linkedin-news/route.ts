@@ -113,14 +113,21 @@ function decodeEntities(input: string): string {
     .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
 }
 
-function stripHtml(html: string): string {
+function stripHtml(html: string, preserveNewlines = false): string {
   const decoded = decodeEntities(html);
-  return decoded
-    .replace(/<br\s*\/?>/gi, " ")
-    .replace(/<\/p>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  const withBreaks = preserveNewlines
+    ? decoded.replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>/gi, "\n")
+    : decoded.replace(/<br\s*\/?>/gi, " ").replace(/<\/p>/gi, " ");
+  const stripped = withBreaks.replace(/<[^>]+>/g, preserveNewlines ? "" : " ");
+  if (preserveNewlines) {
+    return stripped
+      .split(/\r?\n/)
+      .map((line) => line.replace(/[ \t]+/g, " ").trim())
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+  return stripped.replace(/\s+/g, " ").trim();
 }
 
 function extractFirstImgSrc(html?: string): string {
@@ -150,6 +157,20 @@ function extractLinkedInActivityId(url?: string): string {
   if (!url) return "";
   const match = url.match(/(?:urn:li:activity:|activity-)(\d{10,})/);
   return match ? match[1] : "";
+}
+
+function decodeLinkedInActivityDate(activityId: string): string | undefined {
+  if (!/^\d{15,22}$/.test(activityId)) return undefined;
+  try {
+    const timestampMs = Number(BigInt(activityId) >> BigInt(22));
+    const parsed = new Date(timestampMs);
+    if (Number.isNaN(parsed.getTime()) || timestampMs < 1_200_000_000_000) {
+      return undefined;
+    }
+    return parsed.toISOString();
+  } catch {
+    return undefined;
+  }
 }
 
 function buildStableNewsItem(input: {
@@ -299,17 +320,61 @@ function parseXmlFeed(xml: string): NewsItem[] {
   return parsed;
 }
 
+function extractFeedCardBlocks(html: string): string[] {
+  const matches = Array.from(
+    html.matchAll(/<article\b[^>]*\bmain-feed-activity-card\b[^>]*>/gi)
+  );
+  if (matches.length === 0) return [];
+
+  const starts = matches.map((m) => {
+    const idx = m.index ?? 0;
+    const liPos = html.lastIndexOf("<li", idx);
+    return liPos >= 0 && idx - liPos < 1500 ? liPos : idx;
+  });
+
+  const blocks: string[] = [];
+  for (let i = 0; i < matches.length; i++) {
+    const start = starts[i];
+    let end: number;
+    if (i + 1 < starts.length) {
+      end = starts[i + 1];
+    } else {
+      const idx = matches[i].index ?? start;
+      const nextSection = html.indexOf("<section", idx);
+      end =
+        nextSection > idx
+          ? nextSection
+          : Math.min(html.length, idx + 30000);
+    }
+    blocks.push(html.slice(start, end));
+  }
+  return blocks;
+}
+
+function extractFeedshareImageFromBlock(block: string): string {
+  const urls = Array.from(
+    block.matchAll(/https:\/\/media\.licdn\.com\/dms\/image\/[^"'\s<>)]+/gi)
+  )
+    .map((m) => decodeEntities(m[0]).trim())
+    .filter((u) => /feedshare/i.test(u));
+
+  if (urls.length === 0) return "";
+  return urls.find((u) => /feedshare-image-high-res/i.test(u)) || urls[0];
+}
+
 function findFeedshareImageNearActivity(html: string, activityId: string): string {
   if (!activityId) return "";
-  const cards = html.split(/<li[\s>]/i);
-  for (const card of cards) {
+  for (const card of extractFeedCardBlocks(html)) {
     if (card.includes(`urn:li:activity:${activityId}`)) {
-      const imgMatch = card.match(
-        /https:\/\/media\.licdn\.com\/dms\/image\/[^"'\s<>]*feedshare[^"'\s<>]*/i
-      );
-      if (imgMatch) {
-        return decodeEntities(imgMatch[0]).trim();
-      }
+      const img = extractFeedshareImageFromBlock(card);
+      if (img) return img;
+    }
+  }
+  const fallbackCards = html.split(/<li[\s>]/i);
+  for (const card of fallbackCards) {
+    if (card.includes(`urn:li:activity:${activityId}`)) {
+      const img = extractFeedshareImageFromBlock(card);
+      if (img) return img;
     }
   }
   return "";
@@ -361,9 +426,13 @@ async function parseLinkedInCompanyHtml(html: string): Promise<NewsItem[]> {
   }
 
   const parsed: NewsItem[] = [];
-  for (const post of postings.slice(0, 15)) {
+  const seenActivityIds = new Set<string>();
+
+  for (const post of postings.slice(0, 25)) {
     const postUrl = (post.url || post.mainEntityOfPage || "").trim() || DEFAULT_LINKEDIN_URL;
     const activityId = extractLinkedInActivityId(postUrl);
+    if (activityId) seenActivityIds.add(activityId);
+
     const text = (post.text || "").trim();
     const firstLine = text.split(/\r?\n/).find((l) => l.trim())?.trim() || post.headline || "";
 
@@ -388,6 +457,65 @@ async function parseLinkedInCompanyHtml(html: string): Promise<NewsItem[]> {
       title: firstLine,
       bodyText: text,
       date: post.datePublished,
+      imageUrl,
+    });
+
+    if (normalized) parsed.push(normalized);
+  }
+
+  // LinkedIn JSON-LD omits reposted posts, so also inspect top-level feed cards
+  for (const block of extractFeedCardBlocks(html)) {
+    if (parsed.length >= 25) break;
+
+    const articleTagMatch = block.match(/<article\b[^>]*\bmain-feed-activity-card\b[^>]*>/i);
+    if (!articleTagMatch) continue;
+    const articleTag = articleTagMatch[0];
+
+    const activityId =
+      articleTag.match(/data-activity-urn=["']urn:li:activity:(\d+)["']/i)?.[1] || "";
+    const featuredActivityId =
+      articleTag.match(/data-featured-activity-urn=["']urn:li:activity:(\d+)["']/i)?.[1] || "";
+
+    if (!activityId && !featuredActivityId) continue;
+    if (
+      (activityId && seenActivityIds.has(activityId)) ||
+      (featuredActivityId && seenActivityIds.has(featuredActivityId))
+    ) {
+      continue;
+    }
+
+    if (activityId) seenActivityIds.add(activityId);
+    if (featuredActivityId) seenActivityIds.add(featuredActivityId);
+
+    const fullLinkMatch = block.match(
+      /<a\b[^>]*\bhref=["']([^"']+)["'][^>]*\bdata-id=["']main-feed-card__full-link["']|<a\b[^>]*\bdata-id=["']main-feed-card__full-link["'][^>]*\bhref=["']([^"']+)["']/i
+    );
+    const rawPostUrl = fullLinkMatch ? decodeEntities(fullLinkMatch[1] || fullLinkMatch[2] || "").trim() : "";
+    const canonicalUrnId = featuredActivityId || activityId;
+    const postUrl =
+      rawPostUrl || `https://www.linkedin.com/feed/update/urn:li:activity:${canonicalUrnId}`;
+
+    const outerCommMatch = block.match(
+      /data-test-id=["']main-feed-activity-card__commentary["'][^>]*>([\s\S]*?)<\/p>/i
+    );
+    const reshareCommMatch = block.match(
+      /feed-reshare-content[\s\S]*?attributed-text-segment-list__content[^>]*>([\s\S]*?)<\/p>/i
+    );
+    const rawCommentary = outerCommMatch?.[1] || reshareCommMatch?.[1] || "";
+    const text = stripHtml(rawCommentary, true);
+    const firstLine = text.split(/\r?\n/).find((l) => l.trim())?.trim() || "";
+
+    let imageUrl = extractFeedshareImageFromBlock(block);
+    if (!imageUrl && postUrl.includes("linkedin.com/posts/")) {
+      imageUrl = await fetchPostOgImage(postUrl);
+    }
+
+    const normalized = buildStableNewsItem({
+      rawId: `urn:li:activity:${canonicalUrnId}`,
+      url: postUrl,
+      title: firstLine,
+      bodyText: text,
+      date: decodeLinkedInActivityDate(activityId || featuredActivityId),
       imageUrl,
     });
 
