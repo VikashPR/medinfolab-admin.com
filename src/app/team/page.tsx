@@ -20,6 +20,31 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 
+const CATEGORY_PRIORITY: Record<string, number> = {
+  Professor: 1,
+  Faculty: 1,
+  "Post Doc": 2,
+  Postdoc: 2,
+  Researchers: 2,
+  PhD: 3,
+  "PhD Scholars": 3,
+  "M.tech": 4,
+  "M.Tech": 4,
+  MTech: 4,
+  Students: 4,
+  Interns: 5,
+  Intern: 5,
+  Inters: 5,
+  "Project Staff": 6,
+  Alumni: 7,
+  Collaborators: 8,
+};
+
+function getMemberHierarchyRank(item: TeamMember): number {
+  const cat = (item.category || "").trim();
+  return CATEGORY_PRIORITY[cat] ?? 99;
+}
+
 export default function TeamAdminPage() {
   const [items, setItems] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
@@ -181,14 +206,16 @@ export default function TeamAdminPage() {
 
     try {
       setSaving(true);
-            const payload: TeamMember = {
+      const numericOrder = Number(formData.order) || 1;
+      const payload: TeamMember & { orderIndex?: number } = {
         ...formData,
         id: formData.id || `team-${Date.now()}`,
         name: formData.name || "",
         role: formData.role || "",
         summary: formData.bio || formData.summary || "",
         initials: (formData.initials || "TM").toUpperCase(),
-        order: Number(formData.order) || 1,
+        order: numericOrder,
+        orderIndex: numericOrder,
       };
 
       await upsertItem("team", payload);
@@ -218,12 +245,28 @@ export default function TeamAdminPage() {
     }
   };
 
-  const filteredItems = items.filter((item) =>
-    item.name?.toLowerCase().includes(search.toLowerCase()) ||
-    item.role?.toLowerCase().includes(search.toLowerCase()) ||
-    item.bio?.toLowerCase().includes(search.toLowerCase()) ||
-    item.summary?.toLowerCase().includes(search.toLowerCase())
-  );
+  const filteredItems = items
+    .filter((item) =>
+      item.name?.toLowerCase().includes(search.toLowerCase()) ||
+      item.role?.toLowerCase().includes(search.toLowerCase()) ||
+      item.category?.toLowerCase().includes(search.toLowerCase()) ||
+      item.bio?.toLowerCase().includes(search.toLowerCase()) ||
+      item.summary?.toLowerCase().includes(search.toLowerCase())
+    )
+    .sort((a, b) => {
+      const rankDiff = getMemberHierarchyRank(a) - getMemberHierarchyRank(b);
+      if (rankDiff !== 0) return rankDiff;
+
+      const extA = a.subType === "External";
+      const extB = b.subType === "External";
+      if (extA !== extB) return extA ? 1 : -1;
+
+      const ordA = Number(a.order ?? (a as TeamMember & { orderIndex?: number }).orderIndex ?? 999);
+      const ordB = Number(b.order ?? (b as TeamMember & { orderIndex?: number }).orderIndex ?? 999);
+      if (ordA !== ordB) return ordA - ordB;
+
+      return (a.name || "").localeCompare(b.name || "");
+    });
 
   return (
     <AdminShell
@@ -327,9 +370,16 @@ export default function TeamAdminPage() {
               </div>
 
               <div className="mt-6 pt-4 border-t border-slate-200 flex items-center justify-between">
-                <span className="text-[10px] text-slate-500 font-mono">
-                  Order #{item.order || index + 1}
-                </span>
+                <div className="flex items-center gap-2">
+                  {item.category && (
+                    <span className="rounded-md bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                      {item.category}{item.subType === "External" ? " · External" : ""}
+                    </span>
+                  )}
+                  <span className="text-[10px] text-slate-500 font-mono">
+                    Order #{item.order || index + 1}
+                  </span>
+                </div>
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => openEditModal(item)}
